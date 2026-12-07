@@ -147,6 +147,8 @@ onMounted(() => {
               <SelectItem value="epay">{{ t('admin.paymentChannels.providerTypes.epay') }}</SelectItem>
               <SelectItem value="epusdt">{{ t('admin.paymentChannels.providerTypes.epusdt') }}</SelectItem>
               <SelectItem value="tokenpay">{{ t('admin.paymentChannels.providerTypes.tokenpay') }}</SelectItem>
+              <SelectItem value="letianpay">{{ t('admin.paymentChannels.providerTypes.letianpay') }}</SelectItem>
+              <SelectItem value="tianshu">{{ t('admin.paymentChannels.providerTypes.tianshu') }}</SelectItem>
               <SelectItem value="wallet">{{ t('admin.paymentChannels.providerTypes.wallet') }}</SelectItem>
             </SelectContent>
           </Select>

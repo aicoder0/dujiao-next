@@ -120,6 +120,8 @@ const providerTypeLabel = (value?: string) => {
     okpay: t('admin.paymentChannels.providerTypes.okpay'),
     dujiaopay: t('admin.paymentChannels.providerTypes.dujiaopay'),
     tokenpay: t('admin.paymentChannels.providerTypes.tokenpay'),
+    letianpay: t('admin.paymentChannels.providerTypes.letianpay'),
+    tianshu: t('admin.paymentChannels.providerTypes.tianshu'),
   }
   return map[value || ''] || value || '-'
 }
@@ -340,6 +342,8 @@ watch(
               <SelectItem value="epusdt">{{ t('admin.paymentChannels.providerTypes.epusdt') }}</SelectItem>
               <SelectItem value="okpay">{{ t('admin.paymentChannels.providerTypes.okpay') }}</SelectItem>
               <SelectItem value="tokenpay">{{ t('admin.paymentChannels.providerTypes.tokenpay') }}</SelectItem>
+              <SelectItem value="letianpay">{{ t('admin.paymentChannels.providerTypes.letianpay') }}</SelectItem>
+              <SelectItem value="tianshu">{{ t('admin.paymentChannels.providerTypes.tianshu') }}</SelectItem>
             </SelectContent>
           </Select>
         </div>

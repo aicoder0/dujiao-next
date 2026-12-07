@@ -29,6 +29,8 @@ export const providerTypeLabel = (t: TranslateFn, value?: string) => {
     bepusdt: t('admin.paymentChannels.providerTypes.bepusdt'),
     epusdt: t('admin.paymentChannels.providerTypes.epusdt'),
     tokenpay: t('admin.paymentChannels.providerTypes.tokenpay'),
+    letianpay: t('admin.paymentChannels.providerTypes.letianpay'),
+    tianshu: t('admin.paymentChannels.providerTypes.tianshu'),
     wallet: t('admin.paymentChannels.providerTypes.wallet'),
   }
   if (!value) return '-'

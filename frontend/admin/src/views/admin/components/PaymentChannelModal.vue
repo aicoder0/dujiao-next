@@ -178,6 +178,26 @@ const okpayConfig = reactive({
   display_name: '',
 })
 
+const letianpayConfig = reactive({
+  gateway_url: '',
+  merchant_id: '',
+  merchant_key: '',
+  way_code: '',
+  notify_url: '',
+  return_url: '',
+  exchange_rate: '',
+})
+
+const tianshuConfig = reactive({
+  gateway_url: '',
+  merchant_id: '',
+  merchant_key: '',
+  product: '',
+  notify_url: '',
+  return_url: '',
+  exchange_rate: '',
+})
+
 const dujiaopayConfig = reactive({
   api_base_url: 'https://www.dujiaopay.com',
   api_key_id: '',
@@ -213,6 +233,13 @@ const okpayChannelOptions = [
   { value: 'usdt', label: 'admin.paymentChannels.channelTypes.usdt' },
   { value: 'trx', label: 'admin.paymentChannels.channelTypes.trx' },
 ]
+
+// 乐天支付 / 天枢支付的 channel_type 只决定前台展示，上游通道由 way_code / product 配置决定。
+const cnyGatewayChannelOptions = [
+  { value: 'wechat', label: 'admin.paymentChannels.channelTypes.wechat' },
+  { value: 'alipay', label: 'admin.paymentChannels.channelTypes.alipay' },
+]
+const isCnyGatewayProvider = (providerType: string) => providerType === 'letianpay' || providerType === 'tianshu'
 
 // DujiaoPay 的 token_id 由管理员手动填写（形如 tron-usdt），不在前端维护固定列表，
 // 上游新增链或代币时无需同步改代码。默认值仅用于新建渠道时的初始填充。
@@ -253,6 +280,9 @@ const formChannelOptions = computed(() => {
   }
   if (form.provider_type === 'okpay') {
     return okpayChannelOptions
+  }
+  if (isCnyGatewayProvider(form.provider_type)) {
+    return cnyGatewayChannelOptions
   }
   return channelOptions
 })
@@ -451,6 +481,26 @@ const resetOkpayConfig = () => {
   okpayConfig.display_name = ''
 }
 
+const resetLetianpayConfig = () => {
+  letianpayConfig.gateway_url = ''
+  letianpayConfig.merchant_id = ''
+  letianpayConfig.merchant_key = ''
+  letianpayConfig.way_code = ''
+  letianpayConfig.notify_url = 'https://api.yourdomain.com/api/v1/payments/callback'
+  letianpayConfig.return_url = 'https://yourdomain.com/pay'
+  letianpayConfig.exchange_rate = ''
+}
+
+const resetTianshuConfig = () => {
+  tianshuConfig.gateway_url = ''
+  tianshuConfig.merchant_id = ''
+  tianshuConfig.merchant_key = ''
+  tianshuConfig.product = ''
+  tianshuConfig.notify_url = 'https://api.yourdomain.com/api/v1/payments/callback'
+  tianshuConfig.return_url = 'https://yourdomain.com/pay'
+  tianshuConfig.exchange_rate = ''
+}
+
 const resetDujiaoPayConfig = () => {
   dujiaopayConfig.api_base_url = 'https://www.dujiaopay.com'
   dujiaopayConfig.api_key_id = ''
@@ -473,6 +523,8 @@ const resetAllConfigs = () => {
   resetEpusdtConfig()
   resetTokenpayConfig()
   resetOkpayConfig()
+  resetLetianpayConfig()
+  resetTianshuConfig()
   resetDujiaoPayConfig()
 }
 
@@ -596,6 +648,26 @@ const applyOkpayConfig = (raw: Record<string, unknown>) => {
   okpayConfig.return_url = String(raw.return_url || '')
   okpayConfig.callback_url = String(raw.callback_url || '')
   okpayConfig.display_name = String(raw.display_name || '')
+}
+
+const applyLetianpayConfig = (raw: Record<string, unknown>) => {
+  letianpayConfig.gateway_url = String(raw.gateway_url || '')
+  letianpayConfig.merchant_id = String(raw.merchant_id || '')
+  letianpayConfig.merchant_key = String(raw.merchant_key || '')
+  letianpayConfig.way_code = String(raw.way_code || '')
+  letianpayConfig.notify_url = String(raw.notify_url || '')
+  letianpayConfig.return_url = String(raw.return_url || '')
+  letianpayConfig.exchange_rate = String(raw.exchange_rate || '')
+}
+
+const applyTianshuConfig = (raw: Record<string, unknown>) => {
+  tianshuConfig.gateway_url = String(raw.gateway_url || '')
+  tianshuConfig.merchant_id = String(raw.merchant_id || '')
+  tianshuConfig.merchant_key = String(raw.merchant_key || '')
+  tianshuConfig.product = String(raw.product || '')
+  tianshuConfig.notify_url = String(raw.notify_url || '')
+  tianshuConfig.return_url = String(raw.return_url || '')
+  tianshuConfig.exchange_rate = String(raw.exchange_rate || '')
 }
 
 const applyDujiaoPayConfig = (raw: Record<string, unknown>) => {
@@ -799,6 +871,42 @@ const buildTokenpayConfig = () => {
   return config
 }
 
+const buildLetianpayConfig = () => {
+  const config: Record<string, unknown> = {}
+  const setIfNotEmpty = (key: string, value: string) => {
+    const trimmed = String(value || '').trim()
+    if (trimmed !== '') {
+      config[key] = trimmed
+    }
+  }
+  setIfNotEmpty('gateway_url', letianpayConfig.gateway_url)
+  setIfNotEmpty('merchant_id', letianpayConfig.merchant_id)
+  setIfNotEmpty('merchant_key', letianpayConfig.merchant_key)
+  setIfNotEmpty('way_code', letianpayConfig.way_code)
+  setIfNotEmpty('notify_url', letianpayConfig.notify_url)
+  setIfNotEmpty('return_url', letianpayConfig.return_url)
+  setIfNotEmpty('exchange_rate', letianpayConfig.exchange_rate)
+  return config
+}
+
+const buildTianshuConfig = () => {
+  const config: Record<string, unknown> = {}
+  const setIfNotEmpty = (key: string, value: string) => {
+    const trimmed = String(value || '').trim()
+    if (trimmed !== '') {
+      config[key] = trimmed
+    }
+  }
+  setIfNotEmpty('gateway_url', tianshuConfig.gateway_url)
+  setIfNotEmpty('merchant_id', tianshuConfig.merchant_id)
+  setIfNotEmpty('merchant_key', tianshuConfig.merchant_key)
+  setIfNotEmpty('product', tianshuConfig.product)
+  setIfNotEmpty('notify_url', tianshuConfig.notify_url)
+  setIfNotEmpty('return_url', tianshuConfig.return_url)
+  setIfNotEmpty('exchange_rate', tianshuConfig.exchange_rate)
+  return config
+}
+
 const buildOkpayConfig = () => {
   const config: Record<string, unknown> = {}
   const setIfNotEmpty = (key: string, value: string) => {
@@ -894,6 +1002,11 @@ watch(
       }
     } else if (value === 'tokenpay') {
       form.channel_type = 'usdt'
+    } else if (isCnyGatewayProvider(value)) {
+      const allowed = cnyGatewayChannelOptions.map((option) => option.value)
+      if (!allowed.includes(form.channel_type)) {
+        form.channel_type = allowed[0] || 'wechat'
+      }
     }
     const allowedInteractionModes = interactionModeOptions.value.map((item) => item.value)
     if (!allowedInteractionModes.includes(form.interaction_mode)) {
@@ -1058,6 +1171,8 @@ watch(
           applyEpusdtConfig(channel.config_json)
           applyTokenpayConfig(channel.config_json)
           applyOkpayConfig(channel.config_json)
+          applyLetianpayConfig(channel.config_json)
+          applyTianshuConfig(channel.config_json)
           applyDujiaoPayConfig(channel.config_json)
           if (channel.provider_type === 'okpay' && !String(form.channel_type || '').trim()) {
             form.channel_type = resolveOkpayChannelTypeFromConfig(channel.config_json)
@@ -1184,6 +1299,21 @@ const handleSubmit = async () => {
       ...configJson,
       ...buildOkpayConfig(),
     }
+  } else if (form.provider_type === 'letianpay') {
+    // 汇率一律删除，build 时非空才重新写入，清空即保存为不换算；目标货币由后端固定为 CNY。
+    delete configJson.exchange_rate
+    delete configJson.target_currency
+    configJson = {
+      ...configJson,
+      ...buildLetianpayConfig(),
+    }
+  } else if (form.provider_type === 'tianshu') {
+    delete configJson.exchange_rate
+    delete configJson.target_currency
+    configJson = {
+      ...configJson,
+      ...buildTianshuConfig(),
+    }
   } else if (form.provider_type === 'dujiaopay') {
     // chain 一律删除，由后端按 token_id 重新推导，避免切换 token 后残留旧链；
     // allowed_methods 一律删除，build 在 cashier 且非空时重新写入，清空即保存为不限制
@@ -1283,6 +1413,8 @@ const closeModal = () => {
                 <SelectItem value="epusdt">{{ t('admin.paymentChannels.providerTypes.epusdt') }}</SelectItem>
                 <SelectItem value="okpay">{{ t('admin.paymentChannels.providerTypes.okpay') }}</SelectItem>
                 <SelectItem value="tokenpay">{{ t('admin.paymentChannels.providerTypes.tokenpay') }}</SelectItem>
+                <SelectItem value="letianpay">{{ t('admin.paymentChannels.providerTypes.letianpay') }}</SelectItem>
+                <SelectItem value="tianshu">{{ t('admin.paymentChannels.providerTypes.tianshu') }}</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -1846,6 +1978,76 @@ const closeModal = () => {
             </div>
           </div>
           <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.okpayHint') }}</div>
+        </div>
+
+        <div v-if="form.provider_type === 'letianpay'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">
+          <div class="text-sm font-semibold text-foreground mb-3">{{ t('admin.paymentChannels.modal.letianpaySection') }}</div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.gatewayUrl') }}</label>
+              <Input v-model="letianpayConfig.gateway_url" :placeholder="t('admin.paymentChannels.modal.letianpayGatewayUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.letianpayWayCode') }}</label>
+              <Input v-model="letianpayConfig.way_code" :placeholder="t('admin.paymentChannels.modal.letianpayWayCodePlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.merchantId') }}</label>
+              <Input v-model="letianpayConfig.merchant_id" :placeholder="t('admin.paymentChannels.modal.merchantIdPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.merchantKey') }}</label>
+              <Input v-model="letianpayConfig.merchant_key" :placeholder="t('admin.paymentChannels.modal.merchantKeyPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.notifyUrl') }}</label>
+              <Input v-model="letianpayConfig.notify_url" :placeholder="t('admin.paymentChannels.modal.notifyUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.returnUrl') }}</label>
+              <Input v-model="letianpayConfig.return_url" :placeholder="t('admin.paymentChannels.modal.returnUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.cnyGatewayExchangeRate') }}</label>
+              <Input v-model="letianpayConfig.exchange_rate" :placeholder="t('admin.paymentChannels.modal.cnyGatewayExchangeRatePlaceholder')" />
+            </div>
+          </div>
+          <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.letianpayHint') }}</div>
+        </div>
+
+        <div v-if="form.provider_type === 'tianshu'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">
+          <div class="text-sm font-semibold text-foreground mb-3">{{ t('admin.paymentChannels.modal.tianshuSection') }}</div>
+          <div class="grid grid-cols-1 gap-4 md:grid-cols-2 [&>*]:min-w-0">
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.gatewayUrl') }}</label>
+              <Input v-model="tianshuConfig.gateway_url" :placeholder="t('admin.paymentChannels.modal.tianshuGatewayUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.tianshuProduct') }}</label>
+              <Input v-model="tianshuConfig.product" :placeholder="t('admin.paymentChannels.modal.tianshuProductPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.tianshuMerchantId') }}</label>
+              <Input v-model="tianshuConfig.merchant_id" :placeholder="t('admin.paymentChannels.modal.tianshuMerchantIdPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.merchantKey') }}</label>
+              <Input v-model="tianshuConfig.merchant_key" :placeholder="t('admin.paymentChannels.modal.merchantKeyPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.notifyUrl') }}</label>
+              <Input v-model="tianshuConfig.notify_url" :placeholder="t('admin.paymentChannels.modal.notifyUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.returnUrl') }}</label>
+              <Input v-model="tianshuConfig.return_url" :placeholder="t('admin.paymentChannels.modal.returnUrlPlaceholder')" />
+            </div>
+            <div class="min-w-0">
+              <label class="block text-xs font-medium text-muted-foreground mb-1.5">{{ t('admin.paymentChannels.modal.cnyGatewayExchangeRate') }}</label>
+              <Input v-model="tianshuConfig.exchange_rate" :placeholder="t('admin.paymentChannels.modal.cnyGatewayExchangeRatePlaceholder')" />
+            </div>
+          </div>
+          <div class="mt-3 text-xs text-muted-foreground">{{ t('admin.paymentChannels.modal.tianshuHint') }}</div>
         </div>
 
         <div v-if="form.provider_type === 'dujiaopay'" class="min-w-0 rounded-xl border border-border bg-muted/20 p-4 overflow-hidden">

@@ -77,6 +77,8 @@ func (h *Handler) PaymentCallback(c *gin.Context) {
 		h.handleAlipayCallback,
 		h.handleEpayCallback,
 		h.handleTokenPayCallback,
+		h.handleLetianPayCallback,
+		h.handleTianshuCallback,
 		h.handleEpusdtCallback,
 		h.handleBepusdtCallback,
 	} {

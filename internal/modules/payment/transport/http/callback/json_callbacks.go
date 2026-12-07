@@ -107,6 +107,84 @@ func (h *Handler) handleTokenPayCallback(c *gin.Context) bool {
 	})
 }
 
+func (h *Handler) handleLetianPayCallback(c *gin.Context) bool {
+	body, ok := readCallbackBody(c)
+	if !ok {
+		return false
+	}
+	probe, err := parseJSONProbe(body)
+	if err != nil {
+		ginutil.RequestLog(c).Debugw("letianpay_callback_parse_failed", "error", err)
+		return false
+	}
+	mchID, tradeNo, outTradeNo := probe.read("mchId"), probe.read("tradeNo"), probe.read("outTradeNo")
+	if probe.read("sign") == "" || mchID == "" || tradeNo == "" || outTradeNo == "" || probe.read("state") == "" {
+		ginutil.RequestLog(c).Debugw("letianpay_callback_not_matched")
+		return false
+	}
+	ginutil.RequestLog(c).Infow("letianpay_callback_received", "out_trade_no", outTradeNo, "trade_no", tradeNo, "body_size", len(body))
+	return h.processBodyCallback(c, body, bodyCallback{
+		providerType: constants.PaymentProviderLetianPay, logPrefix: "letianpay",
+		orderNo: outTradeNo, providerRef: tradeNo,
+		successBody: constants.LetianPayCallbackSuccess, failBody: constants.LetianPayCallbackFail,
+		alertType: "letianpay_callback_handle_failed",
+		alertData: jsonmap.JSON{"out_trade_no": outTradeNo},
+	})
+}
+
+func (h *Handler) handleTianshuCallback(c *gin.Context) bool {
+	body, ok := readCallbackBody(c)
+	if !ok {
+		return false
+	}
+	probe, err := parseJSONProbe(body)
+	if err != nil {
+		ginutil.RequestLog(c).Debugw("tianshu_callback_parse_failed", "error", err)
+		return false
+	}
+	mchKey, mchOrderNo, serialOrderNo := probe.read("mchKey"), probe.read("mchOrderNo"), probe.read("serialOrderNo")
+	if probe.read("sign") == "" || mchKey == "" || mchOrderNo == "" || serialOrderNo == "" || probe.read("payStatus") == "" {
+		ginutil.RequestLog(c).Debugw("tianshu_callback_not_matched")
+		return false
+	}
+	ginutil.RequestLog(c).Infow("tianshu_callback_received", "mch_order_no", mchOrderNo, "serial_order_no", serialOrderNo, "body_size", len(body))
+	return h.processBodyCallback(c, body, bodyCallback{
+		providerType: constants.PaymentProviderTianshu, logPrefix: "tianshu",
+		orderNo: mchOrderNo, providerRef: serialOrderNo,
+		successBody: constants.TianshuCallbackSuccess, failBody: constants.TianshuCallbackFail,
+		alertType: "tianshu_callback_handle_failed",
+		alertData: jsonmap.JSON{"mch_order_no": mchOrderNo},
+	})
+}
+
+// jsonProbe 是用于识别回调协议的扁平 JSON 字段集合；数字按原文保留。
+type jsonProbe map[string]interface{}
+
+func parseJSONProbe(body []byte) (jsonProbe, error) {
+	raw := strings.TrimSpace(string(body))
+	if raw == "" || !strings.HasPrefix(raw, "{") {
+		return nil, fmt.Errorf("not a json object")
+	}
+	decoder := json.NewDecoder(strings.NewReader(raw))
+	decoder.UseNumber()
+	var probe jsonProbe
+	if err := decoder.Decode(&probe); err != nil {
+		return nil, err
+	}
+	return probe, nil
+}
+
+func (p jsonProbe) read(key string) string {
+	switch value := p[key].(type) {
+	case string:
+		return strings.TrimSpace(value)
+	case json.Number:
+		return value.String()
+	default:
+		return ""
+	}
+}
+
 func (h *Handler) handleEpusdtCallback(c *gin.Context) bool {
 	body, ok := readCallbackBody(c)
 	if !ok {

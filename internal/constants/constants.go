@@ -64,6 +64,8 @@ const (
 	PaymentProviderDujiaoPay = "dujiaopay"
 	PaymentProviderOkpay     = "okpay"
 	PaymentProviderTokenpay  = "tokenpay"
+	PaymentProviderLetianPay = "letianpay"
+	PaymentProviderTianshu   = "tianshu"
 	PaymentProviderWallet    = "wallet"
 )
 
@@ -221,6 +223,18 @@ const (
 const (
 	TokenPayCallbackSuccess = "ok"
 	TokenPayCallbackFail    = "fail"
+)
+
+// 乐天支付回调常量
+const (
+	LetianPayCallbackSuccess = "SUCCESS"
+	LetianPayCallbackFail    = "FAIL"
+)
+
+// 天枢支付回调常量
+const (
+	TianshuCallbackSuccess = "SUCCESS"
+	TianshuCallbackFail    = "FAIL"
 )
 
 // 文章类型常量
