@@ -29,7 +29,7 @@ type LedgerEntry struct {
 	DeletedAt         *time.Time   `gorm:"index" json:"-"`
 
 	Profile *Profile           `gorm:"foreignKey:ResellerID" json:"profile,omitempty"`
-	Order   *orderdomain.Order `gorm:"foreignKey:OrderID" json:"order,omitempty"`
+	Order   *orderdomain.Order `gorm:"foreignKey:OrderID;constraint:-" json:"order,omitempty"`
 }
 
 func (LedgerEntry) TableName() string { return "reseller_ledger_entries" }

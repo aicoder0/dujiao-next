@@ -27,6 +27,8 @@ var (
 	ErrOrderStatusInvalid         = errors.New("order status invalid")
 	ErrOrderRefundExpired         = errors.New("order refund expired")
 	ErrOrderCancelNotAllowed      = errors.New("order cancel not allowed")
+	ErrOrderDeleteNotAllowed      = errors.New("order delete not allowed")
+	ErrOrderProcurementActive     = errors.New("order has active procurement")
 	ErrOrderUpdateFailed          = errors.New("order update failed")
 	ErrGuestOrderNotFound         = errors.New("guest order not found")
 	ErrGuestEmailRequired         = errors.New("guest email required")

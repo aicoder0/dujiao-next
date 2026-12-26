@@ -610,3 +610,109 @@ func restoreCouponUsageInTx(tx ordercontract.Transaction, order *orderdomain.Ord
 	}
 	return couponRepo.IncrementUsedCount(coupon.ID, 1)
 }
+
+// DeleteOrder 物理删除父订单及其子订单，返回父订单的删除留痕。
+//
+// 待支付订单先走取消流程，释放库存、优惠券和余额占用。已支付订单直接删除，不会退款；
+// 支付、退款、佣金、分销流水等账目保留原 order_id，订单号可从删除留痕查询。
+// 仍有未结束采购单的订单拒绝删除，否则上游已扣款发货而本地无单可对。
+func (s *OrderService) DeleteOrder(orderID, operatorAdminID uint) (*orderdomain.DeletionRecord, error) {
+	order, err := s.orderStore.GetByID(orderID)
+	if err != nil {
+		return nil, ErrOrderFetchFailed
+	}
+	if order == nil {
+		return nil, ErrOrderNotFound
+	}
+	if order.ParentID != nil {
+		return nil, ErrOrderDeleteNotAllowed
+	}
+
+	originalStatus := order.Status
+	if order.Status == constants.OrderStatusPendingPayment {
+		// cancelOrderWithChildren 会在锁内复核状态，避免误取消刚刚付款的订单。
+		if err := s.cancelOrderWithChildren(order, true); err != nil {
+			if errors.Is(err, ErrOrderCancelNotAllowed) {
+				return nil, ErrOrderDeleteNotAllowed
+			}
+			return nil, err
+		}
+		if s.affiliateSvc != nil {
+			if err := s.affiliateSvc.HandleOrderCanceled(order.ID, "order_deleted_by_admin"); err != nil {
+				logger.Warnw("affiliate_handle_order_canceled_failed", "order_id", order.ID, "error", err)
+			}
+		}
+	}
+
+	var parentRecord orderdomain.DeletionRecord
+	err = s.orderStore.WithinTransaction(func(tx ordercontract.Transaction) error {
+		locked, err := tx.Orders().GetByIDForUpdate(order.ID)
+		if err != nil {
+			return err
+		}
+		if locked == nil {
+			return ErrOrderNotFound
+		}
+		// 状态在读取后发生变化（如刚好到账、被人工恢复），交回管理员重新确认。
+		if locked.Status != order.Status {
+			return ErrOrderDeleteNotAllowed
+		}
+		children, err := tx.Orders().ListChildrenForPurge(locked.ID)
+		if err != nil {
+			return err
+		}
+
+		now := time.Now()
+		orderIDs := make([]uint, 0, len(children)+1)
+		records := make([]orderdomain.DeletionRecord, 0, len(children)+1)
+		for _, child := range children {
+			orderIDs = append(orderIDs, child.ID)
+			records = append(records, newDeletionRecord(child, child.Status, operatorAdminID, now))
+		}
+		orderIDs = append(orderIDs, locked.ID)
+		parentRecord = newDeletionRecord(*locked, originalStatus, operatorAdminID, now)
+		records = append(records, parentRecord)
+
+		active, err := tx.HasActiveProcurement(orderIDs)
+		if err != nil {
+			return err
+		}
+		if active {
+			return ErrOrderProcurementActive
+		}
+		// 已付款但尚未交付的卡密仍是占用状态，不释放就会永久卡住；已售卡密不受影响。
+		for _, id := range orderIDs {
+			if _, err := tx.CardSecrets().ReleaseByOrder(id); err != nil {
+				return err
+			}
+		}
+		if _, err := tx.ExpirePendingPaymentsByOrderIDs(orderIDs, now); err != nil {
+			return err
+		}
+		return tx.PurgeOrders(records)
+	})
+	if err != nil {
+		return nil, err
+	}
+	logger.Infow("order_deleted",
+		"order_id", parentRecord.OrderID,
+		"order_no", parentRecord.OrderNo,
+		"status", parentRecord.Status,
+		"operator_admin_id", operatorAdminID,
+	)
+	return &parentRecord, nil
+}
+
+func newDeletionRecord(order orderdomain.Order, status string, operatorAdminID uint, now time.Time) orderdomain.DeletionRecord {
+	return orderdomain.DeletionRecord{
+		OrderID:         order.ID,
+		ParentID:        order.ParentID,
+		OrderNo:         order.OrderNo,
+		UserID:          order.UserID,
+		Status:          status,
+		Currency:        order.Currency,
+		TotalAmount:     order.TotalAmount,
+		OperatorAdminID: operatorAdminID,
+		CreatedAt:       now,
+	}
+}

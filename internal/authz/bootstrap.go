@@ -271,6 +271,9 @@ func BuiltinRoleSeeds() []RoleSeed {
 				{Object: "/admin/authz/policies", Action: "*"},
 				{Object: "/admin/authz/permissions/catalog", Action: "GET"},
 				{Object: "/admin/authz/audit-logs", Action: "GET"},
+				// 物理删除订单（handler 仍二次校验 isSuper，仅超级管理员可用）
+				{Object: "/admin/orders/:id", Action: "DELETE"},
+				{Object: "/admin/orders/batch-delete", Action: "POST"},
 				// 系统信息与版本检测
 				{Object: "/admin/system/version/check", Action: "GET"},
 				// 一键升级（下载替换二进制 / 回滚 / 重启进程）

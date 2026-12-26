@@ -185,7 +185,9 @@ func (r *Store) ListAdmin(filter paymentcontract.ListFilter) ([]paymentdomain.Pa
 		query = query.
 			Joins("LEFT JOIN orders ON orders.id = payments.order_id AND orders.deleted_at IS NULL").
 			Joins("LEFT JOIN wallet_recharge_orders ON wallet_recharge_orders.payment_id = payments.id").
-			Where("(orders.user_id = ? OR wallet_recharge_orders.user_id = ?)", filter.UserID, filter.UserID)
+			Where("(orders.user_id = ? OR wallet_recharge_orders.user_id = ? OR "+
+				"payments.order_id IN (SELECT order_id FROM order_deletion_records WHERE user_id = ?))",
+				filter.UserID, filter.UserID, filter.UserID)
 	}
 	if filter.OrderID != 0 {
 		query = query.Where("payments.order_id = ?", filter.OrderID)

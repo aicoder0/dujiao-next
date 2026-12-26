@@ -105,3 +105,26 @@ func ApplyPagination(query *gorm.DB, page, pageSize int) *gorm.DB {
 	}
 	return query.Limit(pageSize).Offset(offset)
 }
+
+// DeletedOrderNos 查询已物理删除订单的原订单号，返回 order_id -> order_no。
+// 账目表保留原 order_id，但已无法关联 orders，展示时用它补回订单号。
+func DeletedOrderNos(db *gorm.DB, orderIDs []uint) (map[uint]string, error) {
+	result := make(map[uint]string)
+	if len(orderIDs) == 0 {
+		return result, nil
+	}
+	var rows []struct {
+		OrderID uint
+		OrderNo string
+	}
+	if err := db.Table("order_deletion_records").
+		Select("order_id", "order_no").
+		Where("order_id IN ?", orderIDs).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		result[row.OrderID] = row.OrderNo
+	}
+	return result, nil
+}

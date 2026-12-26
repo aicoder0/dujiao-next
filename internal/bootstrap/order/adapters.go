@@ -3,6 +3,7 @@ package orderwiring
 import (
 	"errors"
 	"fmt"
+	"net/http"
 
 	paymentapp "github.com/dujiao-next/internal/modules/payment/application"
 	paymentcontract "github.com/dujiao-next/internal/modules/payment/contract"
@@ -26,6 +27,7 @@ import (
 
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/logger"
+	auditlogapp "github.com/dujiao-next/internal/modules/auditlog/application"
 	captchaapp "github.com/dujiao-next/internal/modules/captcha/application"
 	captchahttp "github.com/dujiao-next/internal/modules/captcha/transport/http"
 	couponcontract "github.com/dujiao-next/internal/modules/coupon/contract"
@@ -36,6 +38,7 @@ import (
 	settingsstorefront "github.com/dujiao-next/internal/modules/settings/schema/storefront"
 	walletcontract "github.com/dujiao-next/internal/modules/wallet/contract"
 	"github.com/dujiao-next/internal/queue"
+	"github.com/dujiao-next/internal/shared/jsonmap"
 	"github.com/dujiao-next/internal/shared/money"
 )
 
@@ -68,6 +71,37 @@ func (a orderAdminQueryAdapter) GetOrderForAdmin(orderID uint) (*orderdomain.Ord
 func (a orderAdminQueryAdapter) UpdateOrderStatus(orderID uint, status string) (*orderdomain.Order, error) {
 	order, err := a.orders.UpdateOrderStatus(orderID, status)
 	return order, mapOrderTransportError(err)
+}
+
+type orderAdminDeleteAdapter struct {
+	orders *orderapp.OrderService
+	audits *auditlogapp.AuthzService
+}
+
+func (a orderAdminDeleteAdapter) DeleteOrder(input ordertransport.DeleteOrderInput) error {
+	record, err := a.orders.DeleteOrder(input.OrderID, input.OperatorAdminID)
+	if err != nil {
+		return mapOrderTransportError(err)
+	}
+	// 删除事实与操作人已随订单事务写入 order_deletion_records，审计日志失败不影响结果。
+	if err := a.audits.Record(auditlogapp.AuthzRecord{
+		OperatorAdminID:  input.OperatorAdminID,
+		OperatorUsername: input.OperatorUsername,
+		Action:           "order_delete",
+		Object:           fmt.Sprintf("/admin/orders/%d", record.OrderID),
+		Method:           http.MethodDelete,
+		RequestID:        input.RequestID,
+		Detail: jsonmap.JSON{
+			"order_id":     record.OrderID,
+			"order_no":     record.OrderNo,
+			"status":       record.Status,
+			"currency":     record.Currency,
+			"total_amount": record.TotalAmount.String(),
+		},
+	}); err != nil {
+		logger.Warnw("order_delete_audit_failed", "order_id", record.OrderID, "error", err)
+	}
+	return nil
 }
 
 type orderAdminUserAdapter struct {
@@ -514,6 +548,8 @@ func mapOrderTransportError(err error) error {
 	}{
 		{orderapp.ErrOrderNotFound, ordertransport.ErrOrderNotFound},
 		{orderapp.ErrOrderStatusInvalid, ordertransport.ErrOrderStatusInvalid},
+		{orderapp.ErrOrderDeleteNotAllowed, ordertransport.ErrOrderDeleteNotAllowed},
+		{orderapp.ErrOrderProcurementActive, ordertransport.ErrOrderProcurementActive},
 		{orderapp.ErrOrderFetchFailed, ordertransport.ErrOrderFetchFailed},
 		{orderapp.ErrGuestOrderNotFound, ordertransport.ErrGuestOrderNotFound},
 		{orderapp.ErrOrderCancelNotAllowed, ordertransport.ErrOrderCancelNotAllowed},

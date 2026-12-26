@@ -861,3 +861,37 @@ func (r *Store) GetByIDForUpdateWithChildren(id uint) (*orderdomain.Order, error
 	}
 	return &order, nil
 }
+
+// ListChildrenForPurge 锁定父订单的全部子订单。
+// 刻意不过滤 deleted_at：软删除的行仍占用外键，物理删除父订单时必须一并清除。
+func (r *Store) ListChildrenForPurge(parentID uint) ([]orderdomain.Order, error) {
+	var children []orderdomain.Order
+	if parentID == 0 {
+		return children, nil
+	}
+	err := r.db.Clauses(clause.Locking{Strength: "UPDATE"}).
+		Where("parent_id = ?", parentID).
+		Order("id ASC").
+		Find(&children).Error
+	return children, err
+}
+
+// GetDeletionRecord 获取订单删除留痕，不存在返回 (nil, nil)。
+func (r *Store) GetDeletionRecord(orderID uint) (*orderdomain.DeletionRecord, error) {
+	if orderID == 0 {
+		return nil, nil
+	}
+	var record orderdomain.DeletionRecord
+	if err := r.db.Where("order_id = ?", orderID).First(&record).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return &record, nil
+}
+
+// ListDeletedOrderNos 批量查询已删除订单的原订单号。
+func (r *Store) ListDeletedOrderNos(orderIDs []uint) (map[uint]string, error) {
+	return gormutil.DeletedOrderNos(r.db, orderIDs)
+}

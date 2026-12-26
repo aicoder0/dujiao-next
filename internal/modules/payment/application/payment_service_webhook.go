@@ -3,6 +3,7 @@ package application
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/netip"
 	"strings"
 	"time"
@@ -15,6 +16,8 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	"github.com/dujiao-next/internal/shared/jsonmap"
 
+	notificationcontract "github.com/dujiao-next/internal/modules/notification/contract"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	"go.uber.org/zap"
 )
 
@@ -507,6 +510,11 @@ func (s *PaymentService) verifySyncCallbackPayerIP(
 	)
 
 	orderIP, err := s.loadExpectedOrderClientIP(payment)
+	if errors.Is(err, orderapp.ErrOrderNotFound) {
+		// 订单已不存在，不可能再履约，无需比对 IP；是否入账由 HandleCallback 判断。
+		log.Warnw("payment_payer_ip_check_skipped_order_missing")
+		return false, "", nil
+	}
 	if err != nil {
 		log.Warnw("payment_payer_ip_load_order_failed", "error", err)
 		return false, "", err
@@ -659,4 +667,104 @@ func normalizeClientIP(raw string) (string, bool) {
 		return addrPort.Addr().Unmap().String(), true
 	}
 	return "", false
+}
+
+// handleDeletedOrderCallback 处理订单已被物理删除后才到达的支付回调。
+//
+// 订单不可能再履约，但渠道侧的收款事实不能丢：校验通过后照常更新支付记录，
+// 成功款打上异常标记并告警，由管理员去渠道退款。没有删除留痕的仍按订单不存在处理。
+func (s *PaymentService) handleDeletedOrderCallback(payment *paymentdomain.Payment, status string, input PaymentCallbackInput, log *zap.SugaredLogger) (*paymentdomain.Payment, error) {
+	record, err := s.orderRepo.GetDeletionRecord(payment.OrderID)
+	if err != nil {
+		log.Errorw("payment_callback_deletion_record_fetch_failed", "order_id", payment.OrderID, "error", err)
+		return nil, orderapp.ErrOrderFetchFailed
+	}
+	if record == nil || input.manualConfirm {
+		log.Warnw("payment_callback_order_not_found", "order_id", payment.OrderID)
+		return nil, orderapp.ErrOrderNotFound
+	}
+
+	var updated *paymentdomain.Payment
+	received := false
+	err = s.paymentRepo.WithinTransaction(func(tx paymentcontract.Transaction) error {
+		repo := tx.Payments()
+		locked, err := repo.GetByIDForUpdate(payment.ID)
+		if err != nil {
+			return ErrPaymentUpdateFailed
+		}
+		if locked == nil {
+			return ErrPaymentNotFound
+		}
+		if err := validateCallbackPaymentFacts(locked, record.OrderNo, status, input); err != nil {
+			return err
+		}
+		if locked.Status == constants.PaymentStatusSuccess || locked.Status == status {
+			// 幂等：已成功的不回退状态，也不重复告警。
+			updated, err = updateCallbackMetaWithRepo(repo, locked, locked.Status, input)
+			return err
+		}
+		adoptVerifiedLegacyDujiaoPayCurrency(locked, status, input)
+
+		now := time.Now()
+		switch status {
+		case constants.PaymentStatusSuccess:
+			locked.PaidAt = &now
+			if input.PaidAt != nil {
+				locked.PaidAt = input.PaidAt
+			}
+			locked.ExceptionCode = constants.PaymentExceptionDeletedOrderPaid
+			received = true
+		case constants.PaymentStatusExpired:
+			locked.ExpiredAt = &now
+		}
+		locked.Status = status
+		locked.CallbackAt = &now
+		locked.UpdatedAt = now
+		if input.ProviderRef != "" {
+			locked.ProviderRef = input.ProviderRef
+		}
+		if input.Payload != nil {
+			locked.ProviderPayload = mergeProviderPayload(locked.ProviderPayload, input.Payload)
+		}
+		if err := repo.Update(locked); err != nil {
+			return ErrPaymentUpdateFailed
+		}
+		updated = locked
+		return nil
+	})
+	if err != nil {
+		log.Errorw("payment_callback_deleted_order_failed", "order_id", record.OrderID, "order_no", record.OrderNo, "error", err)
+		return nil, err
+	}
+	if received {
+		log.Warnw("payment_callback_deleted_order_paid", "order_id", record.OrderID, "order_no", record.OrderNo)
+		s.alertDeletedOrderPaid(record, updated, log)
+	}
+	return updated, nil
+}
+
+func (s *PaymentService) alertDeletedOrderPaid(record *orderdomain.DeletionRecord, payment *paymentdomain.Payment, log *zap.SugaredLogger) {
+	if s.notificationSvc == nil {
+		return
+	}
+	if err := s.notificationSvc.Enqueue(notificationcontract.EnqueueInput{
+		EventType: constants.NotificationEventExceptionAlert,
+		BizType:   constants.NotificationBizTypePaymentCallback,
+		BizID:     payment.ID,
+		Data: jsonmap.JSON{
+			"source":      constants.NotificationBizTypePaymentCallback,
+			"alert_type":  "deleted_order_payment_succeeded",
+			"alert_level": "error",
+			"payment_id":  fmt.Sprintf("%d", payment.ID),
+			"order_id":    fmt.Sprintf("%d", record.OrderID),
+			"order_no":    record.OrderNo,
+			"amount":      payment.Amount.String(),
+			"currency":    strings.ToUpper(strings.TrimSpace(payment.Currency)),
+			"provider":    payment.ProviderType,
+			"occurred_at": time.Now().Format("2006-01-02 15:04:05"),
+			"message":     fmt.Sprintf("已删除的订单 %s 收到付款，无法自动履约，请到支付渠道核实并退款", record.OrderNo),
+		},
+	}); err != nil {
+		log.Warnw("notification_enqueue_deleted_order_paid_failed", "order_id", record.OrderID, "error", err)
+	}
 }

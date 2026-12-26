@@ -8,6 +8,7 @@ import (
 	"github.com/dujiao-next/internal/constants"
 	affiliatecontract "github.com/dujiao-next/internal/modules/affiliate/contract"
 	affiliatedomain "github.com/dujiao-next/internal/modules/affiliate/domain"
+	"github.com/dujiao-next/internal/persistence/gormutil"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -259,7 +260,7 @@ func (r *Store) ListCommissions(filter affiliatecontract.CommissionListFilter) (
 	}
 	if orderNo := strings.TrimSpace(filter.OrderNo); orderNo != "" {
 		query = query.Joins("LEFT JOIN orders ON orders.id = affiliate_commissions.order_id AND orders.deleted_at IS NULL").
-			Where("orders.order_no LIKE ?", "%"+orderNo+"%")
+			Where("(orders.order_no LIKE ? OR affiliate_commissions.order_id IN (SELECT order_id FROM order_deletion_records WHERE order_no LIKE ?))", "%"+orderNo+"%", "%"+orderNo+"%")
 	}
 	if status := strings.TrimSpace(filter.Status); status != "" {
 		query = query.Where("affiliate_commissions.status = ?", status)
@@ -288,7 +289,30 @@ func (r *Store) ListCommissions(filter affiliatecontract.CommissionListFilter) (
 	if err := query.Order("affiliate_commissions.id desc").Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
+	if err := r.fillDeletedOrderNos(rows); err != nil {
+		return nil, 0, err
+	}
 	return rows, total, nil
+}
+
+// fillDeletedOrderNos 为订单已被物理删除的佣金补回原订单号，仅用于展示。
+func (r *Store) fillDeletedOrderNos(rows []affiliatedomain.Commission) error {
+	missing := make([]uint, 0)
+	for i := range rows {
+		if rows[i].Order.ID == 0 {
+			missing = append(missing, rows[i].OrderID)
+		}
+	}
+	orderNos, err := gormutil.DeletedOrderNos(r.db, missing)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if orderNo, ok := orderNos[rows[i].OrderID]; ok {
+			rows[i].Order = affiliatedomain.OrderReference{ID: rows[i].OrderID, OrderNo: orderNo}
+		}
+	}
+	return nil
 }
 
 // ListCommissionsByOrder 按订单查询佣金记录

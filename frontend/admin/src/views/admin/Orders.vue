@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useDebounceFn } from '@vueuse/core'
 import { useRoute } from 'vue-router'
 import { useI18n } from 'vue-i18n'
@@ -8,6 +8,7 @@ import type { AdminOrder, AdminOrderItem } from '@/api/types'
 import IdCell from '@/components/IdCell.vue'
 import { Copy } from 'lucide-vue-next'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table'
@@ -15,6 +16,9 @@ import TableSkeleton from '@/components/TableSkeleton.vue'
 import ListPagination from '@/components/ListPagination.vue'
 import { useListRefresh, type ListFetchOptions } from '@/composables/useListRefresh'
 import { copyText } from '@/utils/clipboard'
+import { confirmAction } from '@/utils/confirm'
+import { notifyError, notifySuccess } from '@/utils/notify'
+import { useAdminAuthStore } from '@/stores/auth'
 import {
   orderStatusClass,
   orderStatusLabel,
@@ -107,6 +111,7 @@ const fetchOrders = async (page = 1, options: ListFetchOptions = {}) => {
       ...parseSortValue(normalizeFilterValue(filters.sortBy)),
     })
     orders.value = response.data.data || []
+    selectedIds.value = new Set()
     pagination.value = response.data.pagination || pagination.value
     orders.value.forEach((order) => {
       statusEdits[order.id] = order.status
@@ -169,6 +174,74 @@ const markCompleted = async (order: AdminOrder) => {
   if (!order || order.status !== 'delivered') return
   await adminAPI.updateOrderStatus(order.id, { status: 'completed' })
   fetchOrders(pagination.value.page)
+}
+
+// --- 删除（仅超级管理员，后端同样校验）---
+const authStore = useAdminAuthStore()
+const canDelete = computed(() => authStore.isSuper)
+const columnCount = computed(() => (canDelete.value ? 11 : 10))
+const selectedIds = ref<Set<number>>(new Set())
+const deleting = ref(false)
+const allSelected = computed(() => orders.value.length > 0 && orders.value.every((order) => selectedIds.value.has(order.id)))
+
+const toggleSelectAll = () => {
+  selectedIds.value = allSelected.value ? new Set() : new Set(orders.value.map((order) => order.id))
+}
+
+const toggleSelect = (id: number) => {
+  const next = new Set(selectedIds.value)
+  if (!next.delete(id)) next.add(id)
+  selectedIds.value = next
+}
+
+const reloadAfterDelete = async (removed: number) => {
+  // 当前页被删空时回退一页，避免停在空白页
+  const page = pagination.value.page
+  await fetchOrders(removed >= orders.value.length && page > 1 ? page - 1 : page)
+}
+
+const confirmDelete = (question: string) =>
+  confirmAction({
+    description: `${question} ${t('admin.orders.delete.warning')}`,
+    confirmText: t('admin.common.delete'),
+    variant: 'destructive',
+  })
+
+const deleteOrder = async (order: AdminOrder) => {
+  if (deleting.value || !(await confirmDelete(t('admin.orders.delete.confirm', { orderNo: order.order_no })))) return
+  deleting.value = true
+  try {
+    await adminAPI.deleteOrder(order.id)
+    notifySuccess(t('admin.orders.delete.success'))
+    await reloadAfterDelete(1)
+  } catch (err: any) {
+    notifyError(err?.response?.data?.message || err?.message)
+  } finally {
+    deleting.value = false
+  }
+}
+
+const batchDeleteOrders = async () => {
+  const ids = Array.from(selectedIds.value)
+  if (deleting.value || !ids.length || !(await confirmDelete(t('admin.orders.delete.batchConfirm', { count: ids.length })))) return
+  deleting.value = true
+  try {
+    const orderNos = new Map(orders.value.map((order) => [order.id, order.order_no]))
+    const res = await adminAPI.batchDeleteOrders(ids)
+    const data = res.data.data as { success_count: number; failures: Array<{ id: number; message: string }> }
+    if (data.success_count > 0) {
+      notifySuccess(t('admin.orders.delete.batchResult', { success: data.success_count, total: ids.length }))
+    }
+    if (data.failures.length > 0) {
+      const details = data.failures.map((item) => `${orderNos.get(item.id) || item.id} (${item.message})`).join('; ')
+      notifyError(t('admin.orders.delete.failures', { details }))
+    }
+    await reloadAfterDelete(data.success_count)
+  } catch (err: any) {
+    notifyError(err?.response?.data?.message || err?.message)
+  } finally {
+    deleting.value = false
+  }
 }
 
 const canCreateFulfillment = (order: AdminOrder | null) => {
@@ -350,10 +423,19 @@ watch(
       </div>
     </div>
 
+    <div v-if="canDelete && selectedIds.size > 0" class="flex flex-wrap items-center gap-3 rounded-xl border border-primary/20 bg-primary/5 px-4 py-3">
+      <span class="text-sm font-medium">{{ t('admin.orders.delete.selected', { count: selectedIds.size }) }}</span>
+      <Button size="sm" variant="destructive" :disabled="deleting" @click="batchDeleteOrders">{{ t('admin.orders.delete.batch') }}</Button>
+      <button type="button" class="ml-auto text-xs text-muted-foreground hover:text-foreground" @click="selectedIds = new Set()">{{ t('admin.orders.delete.clearSelection') }}</button>
+    </div>
+
     <div class="rounded-xl border border-border bg-card overflow-x-auto relative">
       <Table class="min-w-[880px]">
         <TableHeader class="bg-muted/40 text-xs uppercase text-muted-foreground">
           <TableRow>
+            <TableHead v-if="canDelete" class="w-10 px-4 py-3">
+              <Checkbox :model-value="allSelected ? true : (selectedIds.size > 0 ? 'indeterminate' : false)" @update:model-value="toggleSelectAll" />
+            </TableHead>
             <TableHead class="px-4 py-3">{{ t('admin.orders.table.id') }}</TableHead>
             <TableHead class="px-4 py-3 min-w-[140px]">{{ t('admin.orders.table.orderNo') }}</TableHead>
             <TableHead class="px-4 py-3 min-w-[140px]">{{ t('admin.orders.table.items') }}</TableHead>
@@ -368,14 +450,17 @@ watch(
         </TableHeader>
         <TableBody class="divide-y divide-border">
           <TableRow v-if="loading">
-            <TableCell :colspan="10" class="p-0">
-              <TableSkeleton :columns="10" :rows="5" />
+            <TableCell :colspan="columnCount" class="p-0">
+              <TableSkeleton :columns="columnCount" :rows="5" />
             </TableCell>
           </TableRow>
           <TableRow v-else-if="orders.length === 0">
-            <TableCell colspan="10" class="px-4 py-8 text-center text-muted-foreground">{{ t('admin.orders.empty') }}</TableCell>
+            <TableCell :colspan="columnCount" class="px-4 py-8 text-center text-muted-foreground">{{ t('admin.orders.empty') }}</TableCell>
           </TableRow>
           <TableRow v-for="order in orders" :key="order.id" class="hover:bg-muted/30">
+            <TableCell v-if="canDelete" class="px-4 py-3">
+              <Checkbox :model-value="selectedIds.has(order.id)" @update:model-value="() => toggleSelect(order.id)" />
+            </TableCell>
             <TableCell class="px-4 py-3">
               <IdCell :value="order.id" />
             </TableCell>
@@ -449,6 +534,9 @@ watch(
                 </Button>
                 <Button size="xs" variant="outline" @click="openDetail(order)">
                   {{ t('admin.orders.view') }}
+                </Button>
+                <Button v-if="canDelete" size="xs" variant="destructive" :disabled="deleting" @click="deleteOrder(order)">
+                  {{ t('admin.common.delete') }}
                 </Button>
               </div>
             </TableCell>

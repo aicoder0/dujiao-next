@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/dujiao-next/internal/constants"
+	affiliatedomain "github.com/dujiao-next/internal/modules/affiliate/domain"
 	cardsecretdomain "github.com/dujiao-next/internal/modules/cardsecret/domain"
 	cartdomain "github.com/dujiao-next/internal/modules/cart/domain"
 	externalidentitydomain "github.com/dujiao-next/internal/modules/identity/externalidentity/domain"
@@ -16,6 +17,7 @@ import (
 	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	paymentdomain "github.com/dujiao-next/internal/modules/payment/domain"
 	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
+	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
 	settingsstore "github.com/dujiao-next/internal/modules/settings/infrastructure/gormstore"
 	"github.com/dujiao-next/internal/platform/database/gormdb"
 	"github.com/dujiao-next/internal/shared/jsonmap"
@@ -39,6 +41,8 @@ const (
 	cartSKUForeignKeyConstraint                     = "fk_cart_items_sku"
 	procurementOrderForeignKeyConstraint            = "fk_procurement_orders_local_order"
 	supersededProcurementOrderForeignKeyConstraint  = "fk_procurement_orders_local_order_reference"
+	affiliateCommissionOrderForeignKeyConstraint    = "fk_affiliate_commissions_order"
+	resellerLedgerOrderForeignKeyConstraint         = "fk_reseller_ledger_entries_order"
 	userOAuthIdentityUserProviderUniqueIndex        = "idx_user_oauth_identity_user_provider"
 )
 
@@ -143,25 +147,37 @@ func validateCartForeignKeyReferences() error {
 	return nil
 }
 
-func ensureProcurementOrderForeignKeyConstraint() error {
+// dropRetainedAccountOrderForeignKeys 移除账目表指向 orders 的外键。
+//
+// 订单可以被物理删除，而佣金、分销流水、采购单必须保留原 order_id
+// （唯一索引与有效订单数统计都依赖它），原订单号由 order_deletion_records 保存。
+func dropRetainedAccountOrderForeignKeys() error {
 	if gormdb.DB == nil {
 		return errors.New("database is not initialized")
 	}
 	migrator := gormdb.DB.Migrator()
-	if migrator.HasConstraint(&procurementdomain.Order{}, supersededProcurementOrderForeignKeyConstraint) {
-		if err := migrator.DropConstraint(&procurementdomain.Order{}, supersededProcurementOrderForeignKeyConstraint); err != nil {
+	for _, target := range []struct {
+		model       interface{}
+		constraints []string
+	}{
+		{&procurementdomain.Order{}, []string{procurementOrderForeignKeyConstraint, supersededProcurementOrderForeignKeyConstraint}},
+		{&affiliatedomain.Commission{}, []string{affiliateCommissionOrderForeignKeyConstraint}},
+		{&resellerdomain.LedgerEntry{}, []string{resellerLedgerOrderForeignKeyConstraint}},
+	} {
+		for _, constraint := range target.constraints {
+			if !migrator.HasConstraint(target.model, constraint) {
+				continue
+			}
+			if err := migrator.DropConstraint(target.model, constraint); err != nil {
+				return err
+			}
+		}
+		// SQLite 的 DropConstraint 会重建表并丢失索引，无条件同步一次模型索引。
+		if err := gormdb.DB.AutoMigrate(target.model); err != nil {
 			return err
 		}
 	}
-	if !migrator.HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
-		if err := migrator.CreateConstraint(&procurementdomain.Order{}, "LocalOrderReference"); err != nil {
-			return err
-		}
-	}
-
-	// SQLite 的 DropConstraint/CreateConstraint 都可能重建表并丢失索引。
-	// 无条件同步模型索引，同时让已经运行过旧迁移的数据库可以自愈。
-	return gormdb.DB.AutoMigrate(&procurementdomain.Order{})
+	return nil
 }
 
 // ensureManualStockRemainingMigration 将历史“总量库存”迁移为“剩余库存”语义，仅执行一次。

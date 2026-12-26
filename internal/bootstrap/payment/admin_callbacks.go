@@ -75,7 +75,19 @@ type adminOrderLookupAdapter struct {
 }
 
 func (a adminOrderLookupAdapter) GetByIDs(ids []uint) ([]orderdomain.Order, error) {
-	return a.orders.GetByIDs(ids)
+	orders, err := a.orders.GetByIDs(ids)
+	if err != nil || len(orders) == len(ids) {
+		return orders, err
+	}
+	// 订单被物理删除后支付记录仍保留，用删除留痕补回订单号。
+	deleted, err := a.orders.ListDeletedOrderNos(ids)
+	if err != nil {
+		return nil, err
+	}
+	for id, orderNo := range deleted {
+		orders = append(orders, orderdomain.Order{ID: id, OrderNo: orderNo})
+	}
+	return orders, nil
 }
 
 type adminRechargeLookupAdapter struct {

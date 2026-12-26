@@ -20,6 +20,8 @@ import (
 	"github.com/dujiao-next/internal/platform/http/response"
 
 	"github.com/gin-gonic/gin"
+
+	"github.com/dujiao-next/internal/i18n"
 )
 
 var (
@@ -93,6 +95,7 @@ type AdminHandler struct {
 	payments   PaymentDirectory
 	channels   PaymentChannelDirectory
 	accounting AccountingPolicy
+	deleter    OrderDeleter
 }
 
 func NewAdminHandler(
@@ -103,8 +106,9 @@ func NewAdminHandler(
 	payments PaymentDirectory,
 	channels PaymentChannelDirectory,
 	accounting AccountingPolicy,
+	deleter OrderDeleter,
 ) *AdminHandler {
-	if orders == nil || users == nil || coupons == nil || promotions == nil || payments == nil || channels == nil || accounting == nil {
+	if orders == nil || users == nil || coupons == nil || promotions == nil || payments == nil || channels == nil || accounting == nil || deleter == nil {
 		panic("order admin handler: required dependency is nil")
 	}
 	return &AdminHandler{
@@ -115,6 +119,7 @@ func NewAdminHandler(
 		payments:   payments,
 		channels:   channels,
 		accounting: accounting,
+		deleter:    deleter,
 	}
 }
 
@@ -447,4 +452,117 @@ func (h *AdminHandler) AdminUpdateOrderStatus(c *gin.Context) {
 	}
 
 	response.Success(c, order)
+}
+
+var (
+	ErrOrderDeleteNotAllowed  = errors.New("order delete not allowed")
+	ErrOrderProcurementActive = errors.New("order has active procurement")
+)
+
+// DeleteOrderInput 删除订单输入，包含审计所需的操作人信息。
+type DeleteOrderInput struct {
+	OrderID          uint
+	OperatorAdminID  uint
+	OperatorUsername string
+	RequestID        string
+}
+
+// OrderDeleter 物理删除订单端口。
+type OrderDeleter interface {
+	DeleteOrder(input DeleteOrderInput) error
+}
+
+// AdminBatchDeleteOrdersRequest 批量删除订单请求，单次上限与列表最大分页一致。
+type AdminBatchDeleteOrdersRequest struct {
+	IDs []uint `json:"ids" binding:"required,min=1,max=100,unique,dive,gt=0"`
+}
+
+// AdminOrderDeleteFailure 批量删除中单个订单的失败原因。
+type AdminOrderDeleteFailure struct {
+	ID      uint   `json:"id"`
+	Message string `json:"message"`
+}
+
+// AdminDeleteOrder 物理删除订单（仅超级管理员）
+func (h *AdminHandler) AdminDeleteOrder(c *gin.Context) {
+	input, ok := h.deleteOperator(c)
+	if !ok {
+		return
+	}
+	orderID, err := ginutil.ParseParamUint(c, "id")
+	if err != nil {
+		ginutil.RespondError(c, response.CodeBadRequest, "error.order_item_invalid", nil)
+		return
+	}
+	input.OrderID = orderID
+	if err := h.deleter.DeleteOrder(input); err != nil {
+		code, key := orderDeleteError(err)
+		if code != response.CodeInternal {
+			err = nil
+		}
+		ginutil.RespondError(c, code, key, err)
+		return
+	}
+	response.Success(c, nil)
+}
+
+// AdminBatchDeleteOrders 批量物理删除订单（仅超级管理员）。逐单独立事务，单个失败不影响其他订单。
+func (h *AdminHandler) AdminBatchDeleteOrders(c *gin.Context) {
+	input, ok := h.deleteOperator(c)
+	if !ok {
+		return
+	}
+	var req AdminBatchDeleteOrdersRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		ginutil.RespondBindError(c, err)
+		return
+	}
+	locale := i18n.ResolveLocale(c)
+	failures := make([]AdminOrderDeleteFailure, 0)
+	for _, id := range req.IDs {
+		input.OrderID = id
+		err := h.deleter.DeleteOrder(input)
+		if err == nil {
+			continue
+		}
+		code, key := orderDeleteError(err)
+		if code == response.CodeInternal {
+			ginutil.RequestLog(c).Errorw("admin_batch_delete_order_failed", "order_id", id, "error", err)
+		}
+		failures = append(failures, AdminOrderDeleteFailure{ID: id, Message: i18n.T(locale, key)})
+	}
+	response.Success(c, gin.H{
+		"total":         len(req.IDs),
+		"success_count": len(req.IDs) - len(failures),
+		"failures":      failures,
+	})
+}
+
+func (h *AdminHandler) deleteOperator(c *gin.Context) (DeleteOrderInput, bool) {
+	adminID, ok := ginutil.GetAdminID(c)
+	if !ok {
+		return DeleteOrderInput{}, false
+	}
+	if !ginutil.IsSuperAdmin(c) {
+		ginutil.RespondError(c, response.CodeForbidden, "error.forbidden", nil)
+		return DeleteOrderInput{}, false
+	}
+	return DeleteOrderInput{
+		OperatorAdminID:  adminID,
+		OperatorUsername: strings.TrimSpace(c.GetString("username")),
+		RequestID:        strings.TrimSpace(c.GetString("request_id")),
+	}, true
+}
+
+func orderDeleteError(err error) (int, string) {
+	switch {
+	case errors.Is(err, ErrOrderNotFound):
+		return response.CodeNotFound, "error.order_not_found"
+	case errors.Is(err, ErrOrderDeleteNotAllowed):
+		return response.CodeBadRequest, "error.order_delete_not_allowed"
+	case errors.Is(err, ErrOrderProcurementActive):
+		return response.CodeBadRequest, "error.order_delete_procurement_active"
+	default:
+		return response.CodeInternal, "error.order_delete_failed"
+	}
 }

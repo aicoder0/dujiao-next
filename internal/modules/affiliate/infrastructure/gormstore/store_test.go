@@ -28,6 +28,7 @@ func openTestStore(t *testing.T) (*Store, *gorm.DB) {
 	if err := db.AutoMigrate(
 		&userdomain.User{},
 		&orderdomain.Order{},
+		&orderdomain.DeletionRecord{},
 		&affiliatedomain.Profile{},
 		&affiliatedomain.Click{},
 		&affiliatedomain.Commission{},
