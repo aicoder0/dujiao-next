@@ -34,6 +34,7 @@ func setupStoreTest(t *testing.T) (*Store, *gorm.DB) {
 	if err := db.AutoMigrate(
 		&userdomain.User{},
 		&orderdomain.Order{},
+		&orderdomain.DeletionRecord{},
 		&paymentdomain.Payment{},
 		&paymentdomain.PaymentChannel{},
 		&walletdomain.RechargeOrder{},

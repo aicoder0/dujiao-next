@@ -92,3 +92,25 @@ func (o *Order) TruncateFulfillmentPayload() {
 		o.Children[i].TruncateFulfillmentPayload()
 	}
 }
+
+// DeletionRecord 是订单被物理删除后的留痕。
+//
+// 支付、退款、佣金、分销流水等账目会保留原 order_id，这里保存对应的订单号与操作人，
+// 供账目展示、对账检索以及迟到支付回调识别“订单已删除”。不保存游客邮箱、IP 等个人信息。
+type DeletionRecord struct {
+	ID              uint         `gorm:"primarykey" json:"id"`
+	OrderID         uint         `gorm:"uniqueIndex;not null" json:"order_id"`
+	ParentID        *uint        `gorm:"index" json:"parent_id,omitempty"`
+	OrderNo         string       `gorm:"type:varchar(64);index;not null" json:"order_no"`
+	UserID          uint         `gorm:"index;not null;default:0" json:"user_id"`
+	Status          string       `gorm:"type:varchar(32);not null" json:"status"` // 删除前的订单状态
+	Currency        string       `gorm:"type:varchar(16);not null;default:''" json:"currency"`
+	TotalAmount     money.Amount `gorm:"type:decimal(20,2);not null;default:0" json:"total_amount"`
+	OperatorAdminID uint         `gorm:"index;not null" json:"operator_admin_id"`
+	CreatedAt       time.Time    `gorm:"index" json:"created_at"` // 删除时间
+}
+
+// TableName 指定表名
+func (DeletionRecord) TableName() string {
+	return "order_deletion_records"
+}

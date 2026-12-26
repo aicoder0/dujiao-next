@@ -93,12 +93,13 @@ func (r *Store) ListRefundRecordsAdmin(filter ordercontract.RefundRecordListFilt
 		Where("order_refund_records.deleted_at IS NULL")
 
 	if filter.UserID != 0 {
-		query = query.Where("orders.user_id = ?", filter.UserID)
+		// 订单被物理删除后 orders 关联不到，回退到退款记录自身的用户快照。
+		query = query.Where("COALESCE(orders.user_id, order_refund_records.user_id) = ?", filter.UserID)
 	}
 	if keyword := strings.TrimSpace(filter.UserKeyword); keyword != "" {
 		like := "%" + keyword + "%"
 		query = query.Where(
-			"orders.user_id IN ("+
+			"COALESCE(orders.user_id, order_refund_records.user_id) IN ("+
 				"SELECT users.id FROM users "+
 				"WHERE users.deleted_at IS NULL AND ("+
 				"users.email LIKE ? OR "+
@@ -117,7 +118,7 @@ func (r *Store) ListRefundRecordsAdmin(filter ordercontract.RefundRecordListFilt
 		)
 	}
 	if orderNo := strings.TrimSpace(filter.OrderNo); orderNo != "" {
-		query = query.Where("orders.order_no = ?", orderNo)
+		query = query.Where("(orders.order_no = ? OR order_refund_records.order_id IN (SELECT order_id FROM order_deletion_records WHERE order_no = ?))", orderNo, orderNo)
 	}
 	if guestEmail := strings.TrimSpace(filter.GuestEmail); guestEmail != "" {
 		query = query.Where("(order_refund_records.guest_email = ? OR orders.guest_email = ?)", guestEmail, guestEmail)

@@ -25,6 +25,12 @@ import (
 	"github.com/dujiao-next/internal/constants"
 
 	"gorm.io/gorm"
+
+	downstreamcallbackdomain "github.com/dujiao-next/internal/modules/downstreamcallback/domain"
+	fulfillmentdomain "github.com/dujiao-next/internal/modules/fulfillment/domain"
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
+	procurementdomain "github.com/dujiao-next/internal/modules/procurement/domain"
+	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
 )
 
 type transaction struct {
@@ -119,4 +125,54 @@ func (s *Store) WithinTransaction(fn func(ordercontract.Transaction) error) erro
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		return fn(useTransaction(tx, s.guestCredentialSecret))
 	})
+}
+
+// HasActiveProcurement 判断订单是否仍有未结束的采购单（可能已在上游扣款或随时会提交）。
+func (tx transaction) HasActiveProcurement(orderIDs []uint) (bool, error) {
+	if len(orderIDs) == 0 {
+		return false, nil
+	}
+	var count int64
+	err := tx.db.Model(&procurementdomain.Order{}).
+		Where("deleted_at IS NULL AND local_order_id IN ? AND status IN ?", orderIDs, []string{
+			constants.ProcurementStatusPending,
+			constants.ProcurementStatusSubmitted,
+			constants.ProcurementStatusAccepted,
+			constants.ProcurementStatusFailed,
+		}).
+		Count(&count).Error
+	return count > 0, err
+}
+
+// PurgeOrders 写入删除留痕，并物理删除订单及只服务于订单本身的附属数据。
+//
+// 支付、退款、钱包流水、佣金、分销流水、优惠券使用、采购单与已售卡密属于账目或凭证，全部保留。
+// records 必须按“子订单在前、父订单在后”排列，以满足 orders.parent_id 自引用外键。
+func (tx transaction) PurgeOrders(records []orderdomain.DeletionRecord) error {
+	if len(records) == 0 {
+		return nil
+	}
+	orderIDs := make([]uint, 0, len(records))
+	for _, record := range records {
+		orderIDs = append(orderIDs, record.OrderID)
+	}
+	if err := tx.db.Create(&records).Error; err != nil {
+		return err
+	}
+	for _, model := range []interface{}{
+		&orderdomain.OrderItem{},
+		&fulfillmentdomain.Fulfillment{},
+		&resellerdomain.OrderSnapshot{},
+		&downstreamcallbackdomain.OrderRef{},
+	} {
+		if err := tx.db.Unscoped().Where("order_id IN ?", orderIDs).Delete(model).Error; err != nil {
+			return err
+		}
+	}
+	for _, orderID := range orderIDs {
+		if err := tx.db.Unscoped().Where("id = ?", orderID).Delete(&orderdomain.Order{}).Error; err != nil {
+			return err
+		}
+	}
+	return nil
 }

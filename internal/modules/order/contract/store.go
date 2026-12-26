@@ -56,6 +56,9 @@ type Store interface {
 	UpdateFieldsWhereWalletPaid(id uint, updates map[string]interface{}) (int64, error)
 	GetByIDForUpdate(id uint) (*orderdomain.Order, error)
 	GetByIDForUpdateWithChildren(id uint) (*orderdomain.Order, error)
+	ListChildrenForPurge(parentID uint) ([]orderdomain.Order, error)
+	GetDeletionRecord(orderID uint) (*orderdomain.DeletionRecord, error)
+	ListDeletedOrderNos(orderIDs []uint) (map[uint]string, error)
 
 	CreateRefundRecord(record *orderdomain.OrderRefundRecord) error
 	ApplyOrderRefund(userID uint, amount decimal.Decimal) error
@@ -88,4 +91,6 @@ type Transaction interface {
 	ResellerOrders() ResellerOrderStore
 	ResellerAccounting() resellercontract.AccountingLedgerStore
 	ExpirePendingPaymentsByOrderIDs(orderIDs []uint, expiredAt time.Time) (int64, error)
+	HasActiveProcurement(orderIDs []uint) (bool, error)
+	PurgeOrders(records []orderdomain.DeletionRecord) error
 }

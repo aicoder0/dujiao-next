@@ -3,6 +3,8 @@ package migrations
 import (
 	"errors"
 	"fmt"
+	affiliatedomain "github.com/dujiao-next/internal/modules/affiliate/domain"
+	userdomain "github.com/dujiao-next/internal/modules/identity/user/domain"
 	"strings"
 	"testing"
 	"time"
@@ -445,8 +447,8 @@ func TestAutoMigrateOwnsResellerSchemaAndCrossModuleConstraints(t *testing.T) {
 			t.Errorf("central AutoMigrate did not create cart constraint %s", constraint)
 		}
 	}
-	if !db.Migrator().HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
-		t.Errorf("central AutoMigrate did not create procurement constraint %s", procurementOrderForeignKeyConstraint)
+	if db.Migrator().HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
+		t.Errorf("central AutoMigrate retained procurement constraint %s", procurementOrderForeignKeyConstraint)
 	}
 	if db.Migrator().HasConstraint(&procurementdomain.Order{}, supersededProcurementOrderForeignKeyConstraint) {
 		t.Errorf("central AutoMigrate retained superseded procurement constraint %s", supersededProcurementOrderForeignKeyConstraint)
@@ -600,7 +602,7 @@ type procurementOrderIndexSchema struct {
 
 func (procurementOrderIndexSchema) TableName() string { return "procurement_orders" }
 
-func TestAutoMigrateReplacesSupersededProcurementConstraintName(t *testing.T) {
+func TestAutoMigrateDropsSupersededProcurementConstraint(t *testing.T) {
 	db := setupRegistryMigrationTestDB(t)
 	if err := db.AutoMigrate(&supersededProcurementOrderSchema{}); err != nil {
 		t.Fatalf("create superseded procurement schema failed: %v", err)
@@ -619,22 +621,80 @@ func TestAutoMigrateReplacesSupersededProcurementConstraintName(t *testing.T) {
 	if db.Migrator().HasConstraint(&procurementdomain.Order{}, supersededProcurementOrderForeignKeyConstraint) {
 		t.Errorf("superseded procurement constraint %s still exists", supersededProcurementOrderForeignKeyConstraint)
 	}
-	if !db.Migrator().HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
-		t.Errorf("canonical procurement constraint %s does not exist", procurementOrderForeignKeyConstraint)
+	if db.Migrator().HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
+		t.Errorf("procurement constraint %s should not be created", procurementOrderForeignKeyConstraint)
 	}
 	assertModelIndexesExist(t, db, &procurementdomain.Order{})
 
 	dropModelIndexes(t, db, &procurementdomain.Order{})
-	if err := ensureProcurementOrderForeignKeyConstraint(); err != nil {
-		t.Fatalf("repair procurement indexes with canonical constraint: %v", err)
+	if err := dropRetainedAccountOrderForeignKeys(); err != nil {
+		t.Fatalf("repair procurement indexes: %v", err)
 	}
 	assertModelIndexesExist(t, db, &procurementdomain.Order{})
-	if !db.Migrator().HasConstraint(&procurementdomain.Order{}, procurementOrderForeignKeyConstraint) {
-		t.Errorf("procurement index repair removed canonical constraint %s", procurementOrderForeignKeyConstraint)
-	}
 }
 
 // 旧库升级：布尔开关 false → 比例 0（不参与），true → NULL（跟随全站）。
+type legacyCommissionSchema struct {
+	ID                 uint `gorm:"primarykey"`
+	AffiliateProfileID uint
+	OrderID            uint
+	CommissionType     string
+	CommissionAmount   float64
+	Status             string
+	CreatedAt          time.Time
+	UpdatedAt          time.Time
+	Order              *supersededProcurementOrderReference `gorm:"foreignKey:OrderID"`
+}
+
+func (legacyCommissionSchema) TableName() string { return "affiliate_commissions" }
+
+func TestAutoMigrateDropsCommissionOrderConstraintAndKeepsRows(t *testing.T) {
+	db := setupRegistryMigrationTestDB(t)
+	if err := AutoMigrate(); err != nil {
+		t.Fatalf("auto migrate failed: %v", err)
+	}
+	if err := db.Migrator().CreateConstraint(&legacyCommissionSchema{}, "Order"); err != nil {
+		t.Fatalf("restore legacy constraint: %v", err)
+	}
+	if !db.Migrator().HasConstraint(&affiliatedomain.Commission{}, affiliateCommissionOrderForeignKeyConstraint) {
+		t.Fatal("test setup did not create legacy commission constraint")
+	}
+	order := &orderdomain.Order{OrderNo: "LEGACY-FK", Status: "completed", Currency: "CNY"}
+	if err := db.Create(order).Error; err != nil {
+		t.Fatalf("create order: %v", err)
+	}
+	user := &userdomain.User{Email: "legacy-fk@example.com", PasswordHash: "x", Status: "active"}
+	if err := db.Create(user).Error; err != nil {
+		t.Fatalf("create user: %v", err)
+	}
+	profile := &affiliatedomain.Profile{UserID: user.ID, AffiliateCode: "LEGACYFK", Status: "active"}
+	if err := db.Create(profile).Error; err != nil {
+		t.Fatalf("create profile: %v", err)
+	}
+	commission := &affiliatedomain.Commission{AffiliateProfileID: profile.ID, OrderID: order.ID, CommissionType: "order", CommissionAmount: money.FromDecimal(decimal.NewFromInt(9)), Status: "available"}
+	if err := db.Create(commission).Error; err != nil {
+		t.Fatalf("create commission: %v", err)
+	}
+
+	if err := AutoMigrate(); err != nil {
+		t.Fatalf("upgrade legacy schema: %v", err)
+	}
+	if db.Migrator().HasConstraint(&affiliatedomain.Commission{}, affiliateCommissionOrderForeignKeyConstraint) {
+		t.Error("commission constraint still exists")
+	}
+	assertModelIndexesExist(t, db, &affiliatedomain.Commission{})
+	if err := db.Delete(&orderdomain.Order{}, order.ID).Error; err != nil {
+		t.Fatalf("delete order: %v", err)
+	}
+	var kept affiliatedomain.Commission
+	if err := db.First(&kept, commission.ID).Error; err != nil {
+		t.Fatalf("commission lost: %v", err)
+	}
+	if kept.OrderID != order.ID || !kept.CommissionAmount.Decimal.Equal(decimal.NewFromInt(9)) {
+		t.Fatalf("commission changed: %+v", kept)
+	}
+}
+
 func TestEnsureProductAffiliateRateMigrationMapsLegacySwitch(t *testing.T) {
 	db := setupSKUMigrationTestDB(t)
 	if err := db.AutoMigrate(&productdomain.Product{}, &settingsstore.SettingRecord{}); err != nil {

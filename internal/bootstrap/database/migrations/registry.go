@@ -65,6 +65,7 @@ func AutoMigrate() error {
 		&orderdomain.Order{},
 		&orderdomain.OrderItem{},
 		&orderdomain.OrderRefundRecord{},
+		&orderdomain.DeletionRecord{},
 		&orderriskdomain.LockKey{},
 		&cartdomain.Item{},
 		&paymentdomain.PaymentChannel{},
@@ -145,7 +146,7 @@ func AutoMigrate() error {
 	if err := ensureCartForeignKeyConstraints(); err != nil {
 		return err
 	}
-	if err := ensureProcurementOrderForeignKeyConstraint(); err != nil {
+	if err := dropRetainedAccountOrderForeignKeys(); err != nil {
 		return err
 	}
 	if db.Migrator().HasColumn(&productdomain.Product{}, "price_currency") {

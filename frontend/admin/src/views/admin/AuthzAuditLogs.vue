@@ -163,9 +163,13 @@ const actionOptions = [
   'admin_api_token_revoke',
   'admin_api_token_rotate',
   'admin_api_token_request',
+  'order_delete',
 ]
 
-const actionLabel = (action: string) => action.startsWith('admin_api_token_') ? t(`adminApiTokens.auditActions.${action}`) : action
+const actionLabel = (action: string) => {
+  if (action === 'order_delete') return t('admin.orders.delete.auditAction')
+  return action.startsWith('admin_api_token_') ? t(`adminApiTokens.auditActions.${action}`) : action
+}
 
 const methodOptions = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', '*']
 

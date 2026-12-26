@@ -32,6 +32,7 @@ func setupOrderRefundRecordRepositoryTest(t *testing.T) (*Store, *gorm.DB) {
 		&userdomain.User{},
 		&externalidentitydomain.Identity{},
 		&orderdomain.Order{},
+		&orderdomain.DeletionRecord{},
 		&orderdomain.OrderItem{},
 		&orderdomain.OrderRefundRecord{},
 	); err != nil {

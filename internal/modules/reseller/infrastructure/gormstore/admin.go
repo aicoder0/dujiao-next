@@ -6,7 +6,9 @@ import (
 
 	resellercontract "github.com/dujiao-next/internal/modules/reseller/contract"
 
+	orderdomain "github.com/dujiao-next/internal/modules/order/domain"
 	resellerdomain "github.com/dujiao-next/internal/modules/reseller/domain"
+	"github.com/dujiao-next/internal/persistence/gormutil"
 
 	"gorm.io/gorm"
 )
@@ -35,7 +37,7 @@ func (r *Store) ListAdminResellerLedgerEntries(filter resellercontract.AdminLedg
 	}
 	if orderNo := strings.TrimSpace(filter.OrderNo); orderNo != "" {
 		query = query.Joins("LEFT JOIN orders o_filter ON o_filter.id = reseller_ledger_entries.order_id AND o_filter.deleted_at IS NULL").
-			Where("o_filter.order_no = ?", orderNo)
+			Where("(o_filter.order_no = ? OR reseller_ledger_entries.order_id IN (SELECT order_id FROM order_deletion_records WHERE order_no = ?))", orderNo, orderNo)
 	}
 	if filter.CreatedFrom != nil {
 		query = query.Where("reseller_ledger_entries.created_at >= ?", *filter.CreatedFrom)
@@ -53,7 +55,33 @@ func (r *Store) ListAdminResellerLedgerEntries(filter resellercontract.AdminLedg
 		Find(&rows).Error; err != nil {
 		return nil, 0, err
 	}
+	if err := r.fillDeletedOrderNos(rows); err != nil {
+		return nil, 0, err
+	}
 	return rows, total, nil
+}
+
+// fillDeletedOrderNos 为订单已被物理删除的流水补回原订单号，仅用于展示。
+func (r *Store) fillDeletedOrderNos(rows []resellerdomain.LedgerEntry) error {
+	missing := make([]uint, 0)
+	for i := range rows {
+		if rows[i].OrderID != nil && rows[i].Order == nil {
+			missing = append(missing, *rows[i].OrderID)
+		}
+	}
+	orderNos, err := gormutil.DeletedOrderNos(r.db, missing)
+	if err != nil {
+		return err
+	}
+	for i := range rows {
+		if rows[i].OrderID == nil || rows[i].Order != nil {
+			continue
+		}
+		if orderNo, ok := orderNos[*rows[i].OrderID]; ok {
+			rows[i].Order = &orderdomain.Order{ID: *rows[i].OrderID, OrderNo: orderNo}
+		}
+	}
+	return nil
 }
 
 // ListAdminResellerBalanceAccounts 分页列出管理端分销余额账户。

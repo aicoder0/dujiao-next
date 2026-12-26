@@ -233,7 +233,7 @@ func (s *Service) GetAdminRefundItem(id uint) (*AdminOrderRefundItem, error) {
 		return nil, ErrOrderFetchFailed
 	}
 
-	order, err := s.orderStore.GetByID(record.OrderID)
+	order, err := s.loadRefundOrder(record.OrderID)
 	if err != nil {
 		return nil, ErrOrderFetchFailed
 	}
@@ -536,6 +536,19 @@ func parseRFC3339Nullable(raw string) (*time.Time, error) {
 	return &parsed, nil
 }
 
+// loadRefundOrder 加载退款记录的展示用订单。订单已被物理删除时，用删除留痕补回订单号与用户。
+func (s *Service) loadRefundOrder(orderID uint) (*orderdomain.Order, error) {
+	order, err := s.orderStore.GetByID(orderID)
+	if err != nil || order != nil {
+		return order, err
+	}
+	record, err := s.orderStore.GetDeletionRecord(orderID)
+	if err != nil || record == nil {
+		return nil, err
+	}
+	return &orderdomain.Order{ID: record.OrderID, OrderNo: record.OrderNo, UserID: record.UserID}, nil
+}
+
 // resolveRefundOrders 批量加载退款记录关联订单，避免重复查询。
 func (s *Service) resolveRefundOrders(records []orderdomain.OrderRefundRecord) (map[uint]*orderdomain.Order, error) {
 	result := make(map[uint]*orderdomain.Order, len(records))
@@ -551,7 +564,7 @@ func (s *Service) resolveRefundOrders(records []orderdomain.OrderRefundRecord) (
 			continue
 		}
 		seen[record.OrderID] = struct{}{}
-		order, err := s.orderStore.GetByID(record.OrderID)
+		order, err := s.loadRefundOrder(record.OrderID)
 		if err != nil {
 			return nil, err
 		}

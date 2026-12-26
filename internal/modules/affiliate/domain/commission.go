@@ -26,7 +26,7 @@ type Commission struct {
 	DeletedAt          *time.Time   `gorm:"index" json:"-"`                                                                                                // 软删除时间
 
 	AffiliateProfile Profile          `gorm:"foreignKey:AffiliateProfileID" json:"affiliate_profile,omitempty"` // 推广用户
-	Order            OrderReference   `gorm:"foreignKey:OrderID" json:"order,omitempty"`                        // 关联订单
+	Order            OrderReference   `gorm:"foreignKey:OrderID;constraint:-" json:"order,omitempty"`           // 关联订单
 	WithdrawRequest  *WithdrawRequest `gorm:"foreignKey:WithdrawRequestID" json:"withdraw_request,omitempty"`   // 提现申请
 }
 

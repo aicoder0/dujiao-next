@@ -1,6 +1,7 @@
 package application
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -86,8 +87,7 @@ func (s *PaymentService) HandleCallback(input PaymentCallbackInput) (*paymentdom
 		return nil, orderapp.ErrOrderFetchFailed
 	}
 	if order == nil {
-		log.Warnw("payment_callback_order_not_found", "order_id", payment.OrderID)
-		return nil, orderapp.ErrOrderNotFound
+		return s.handleDeletedOrderCallback(payment, status, input, log)
 	}
 
 	if input.ChannelID != 0 && input.ChannelID != payment.ChannelID {
@@ -127,6 +127,10 @@ func (s *PaymentService) HandleCallback(input PaymentCallbackInput) (*paymentdom
 	previousStatus := payment.Status
 	now := time.Now()
 	updated, processedOrder, orderPaid, err := s.applyPaymentUpdate(payment, order, status, input, now)
+	if errors.Is(err, orderapp.ErrOrderNotFound) {
+		// 读取订单之后、加锁之前订单恰好被删除。
+		return s.handleDeletedOrderCallback(payment, status, input, log)
+	}
 	if err != nil {
 		log.Errorw("payment_callback_apply_failed",
 			"order_id", order.ID,

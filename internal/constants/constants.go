@@ -51,6 +51,7 @@ const (
 	PaymentExceptionSupersededSucceeded  = "superseded_payment_succeeded"
 	PaymentExceptionDuplicateSucceeded   = "duplicate_payment_succeeded"
 	PaymentExceptionClosedOrderSucceeded = "closed_order_payment_succeeded"
+	PaymentExceptionDeletedOrderPaid     = "deleted_order_payment_succeeded"
 	PaymentExceptionUnderpaidSucceeded   = "underpaid_payment_succeeded"
 	PaymentExceptionPayerIPMismatch      = "payer_ip_mismatch_payment_succeeded"
 )

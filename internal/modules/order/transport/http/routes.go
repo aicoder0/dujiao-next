@@ -10,6 +10,8 @@ func RegisterAdminRoutes(authorized gin.IRoutes, handler *AdminHandler) {
 	authorized.GET("/orders", handler.AdminListOrders)
 	authorized.GET("/orders/:id", handler.AdminGetOrder)
 	authorized.PATCH("/orders/:id", handler.AdminUpdateOrderStatus)
+	authorized.DELETE("/orders/:id", handler.AdminDeleteOrder)
+	authorized.POST("/orders/batch-delete", handler.AdminBatchDeleteOrders)
 }
 
 // RegisterAdminRefundRoutes 注册后台退款只读路由。
